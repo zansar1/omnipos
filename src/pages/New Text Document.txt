@@ -1,0 +1,153 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '../lib/supabase';
+import { useNavigate } from 'react-router-dom';
+import { useOrgStore } from '../store/orgStore';
+import { Store, Plus, ArrowRight, LogOut, Utensils, Armchair } from 'lucide-react';
+
+export default function Portal() {
+  const navigate = useNavigate();
+  const { setOrg } = useOrgStore();
+  const [orgs, setOrgs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newOrgName, setNewOrgName] = useState('');
+  const [newOrgType, setNewOrgType] = useState('restaurant');
+
+  useEffect(() => {
+    fetchOrgs();
+  }, []);
+
+  async function fetchOrgs() {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return navigate('/login');
+
+    // Fetch all orgs this user belongs to
+    const { data: members } = await supabase
+      .from('organization_members')
+      .select('role, organizations(*)')
+      .eq('user_id', user.id);
+
+    if (members) {
+      const myOrgs = members.map(m => ({
+        ...m.organizations,
+        role: m.role
+      }));
+      setOrgs(myOrgs);
+    }
+    setLoading(false);
+  }
+
+  const handleSelectOrg = (org) => {
+    setOrg(org); // Save to memory
+    navigate('/'); // Go to POS
+  };
+
+  const handleCreateOrg = async () => {
+    if (!newOrgName) return;
+    const { data: { user } } = await supabase.auth.getUser();
+
+    // 1. Create Org
+    const { data: orgData, error } = await supabase
+      .from('organizations')
+      .insert([{ 
+        name: newOrgName, 
+        type: newOrgType,
+        resource_label: newOrgType === 'restaurant' ? 'Table' : 'Chair'
+      }])
+      .select()
+      .single();
+
+    if (error) return alert(error.message);
+
+    // 2. Add User to Org
+    await supabase.from('organization_members').insert([{
+      user_id: user.id,
+      organization_id: orgData.id,
+      role: 'admin'
+    }]);
+
+    // 3. Select it immediately
+    handleSelectOrg({ ...orgData, role: 'admin' });
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    navigate('/login');
+  };
+
+  if (loading) return <div className="h-screen flex items-center justify-center">Loading Portal...</div>;
+
+  return (
+    <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4">
+      
+      <div className="w-full max-w-4xl">
+        <div className="flex justify-between items-end mb-8">
+          <div>
+            <h1 className="text-3xl font-bold text-white flex items-center gap-3">
+              <Store className="text-blue-500" /> My Businesses
+            </h1>
+            <p className="text-slate-400 mt-2">Select an establishment to manage</p>
+          </div>
+          <button onClick={handleLogout} className="text-slate-500 hover:text-white flex items-center gap-2">
+            <LogOut size={16}/> Sign Out
+          </button>
+        </div>
+
+        {/* ORG GRID */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          
+          {/* Create New Card */}
+          {showCreate ? (
+            <div className="bg-blue-600 p-6 rounded-2xl shadow-xl transform scale-105 transition-all">
+              <h3 className="font-bold text-white text-lg mb-4">New Establishment</h3>
+              <input 
+                className="w-full p-3 rounded-lg bg-blue-700 text-white placeholder-blue-300 border border-blue-500 outline-none mb-3"
+                placeholder="Business Name"
+                value={newOrgName} onChange={e => setNewOrgName(e.target.value)}
+                autoFocus
+              />
+              <div className="flex gap-2 mb-4">
+                <button onClick={() => setNewOrgType('restaurant')} className={`flex-1 py-2 rounded text-sm font-bold ${newOrgType === 'restaurant' ? 'bg-white text-blue-600' : 'bg-blue-800 text-blue-300'}`}>Restaurant</button>
+                <button onClick={() => setNewOrgType('service')} className={`flex-1 py-2 rounded text-sm font-bold ${newOrgType === 'service' ? 'bg-white text-blue-600' : 'bg-blue-800 text-blue-300'}`}>Service</button>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={handleCreateOrg} className="flex-1 bg-white text-blue-600 py-3 rounded-lg font-bold hover:bg-blue-50">Create</button>
+                <button onClick={() => setShowCreate(false)} className="px-4 py-3 text-blue-200 hover:text-white">Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <button 
+              onClick={() => setShowCreate(true)}
+              className="group h-48 border-2 border-dashed border-slate-700 rounded-2xl flex flex-col items-center justify-center text-slate-500 hover:text-blue-400 hover:border-blue-500 hover:bg-slate-800/50 transition-all"
+            >
+              <div className="bg-slate-800 group-hover:bg-blue-500/20 p-4 rounded-full mb-3 transition-colors">
+                <Plus size={32} />
+              </div>
+              <span className="font-bold">Create New</span>
+            </button>
+          )}
+
+          {/* Existing Orgs */}
+          {orgs.map(org => (
+            <button
+              key={org.id}
+              onClick={() => handleSelectOrg(org)}
+              className="bg-slate-800 hover:bg-slate-700 p-6 rounded-2xl border border-slate-700 hover:border-blue-500 text-left transition-all group relative overflow-hidden"
+            >
+              <div className="absolute top-0 right-0 p-4 opacity-0 group-hover:opacity-100 transition-opacity text-blue-500">
+                <ArrowRight />
+              </div>
+              <div className="mb-4">
+                {org.type === 'restaurant' ? <Utensils className="text-orange-400" size={32} /> : <Armchair className="text-purple-400" size={32} />}
+              </div>
+              <h3 className="text-xl font-bold text-white mb-1">{org.name}</h3>
+              <p className="text-sm text-slate-400 capitalize">{org.type} • {org.role}</p>
+            </button>
+          ))}
+
+        </div>
+      </div>
+    </div>
+  );
+}
+}
